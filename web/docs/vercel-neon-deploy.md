@@ -17,6 +17,7 @@ This is the recommended production stack for `web/`:
 Set these in Vercel for the production environment:
 
 - `DATABASE_URL`
+- `DIRECT_DATABASE_URL`
 - `OPENAI_API_KEY`
 - `OPENAI_MODEL`
 - `APP_SECRET`
@@ -45,7 +46,15 @@ That keeps the database schema aligned during deploys.
 
 ## 4. Neon database setup
 
-Use the production connection string from Neon as `DATABASE_URL`.
+Use the production connection strings from Neon like this:
+
+- `DATABASE_URL`: pooled connection string from Neon (`-pooler` host)
+- `DIRECT_DATABASE_URL`: direct non-pooled connection string from Neon
+
+This is important for Prisma on Vercel:
+
+- runtime app traffic should use the pooled URL
+- Prisma migrations should use the direct URL
 
 After the first successful deploy, verify the tables exist:
 
@@ -78,7 +87,17 @@ Expected healthy response:
 If `database` is `false`, the app cannot reach Postgres.
 If `ai` is `false`, the app is running but `OPENAI_API_KEY` is missing.
 
-## 6. iPhone app connection
+## 6. Neon connection strings
+
+In Neon:
+
+1. Copy the pooled connection string for `DATABASE_URL`
+2. Disable connection pooling in the connection dialog
+3. Copy the direct connection string for `DIRECT_DATABASE_URL`
+
+You need both in Vercel.
+
+## 7. iPhone app connection
 
 In the iOS app AI Coach screen, set the coach endpoint to your deployed base URL:
 
@@ -93,7 +112,7 @@ Examples:
 - `https://myfinance-web.vercel.app`
 - `https://api.myfinance.app`
 
-## 7. Recommended domain structure
+## 8. Recommended domain structure
 
 Best simple setup:
 
@@ -104,7 +123,7 @@ If you later separate marketing from app/API:
 - App/API: `app.myfinance.app`
 - Marketing site: `www.myfinance.app`
 
-## 8. Post-deploy checks
+## 9. Post-deploy checks
 
 Run these after the first production deploy:
 
@@ -115,7 +134,7 @@ Run these after the first production deploy:
 5. Open AI Coach and send a test message
 6. Confirm `/api/health` returns `ok: true`
 
-## 9. Notes
+## 10. Notes
 
 - Vercel Hobby is fine for a private beta, but expect to move to Pro when usage becomes real.
 - Keep OpenAI calls server-side only.
