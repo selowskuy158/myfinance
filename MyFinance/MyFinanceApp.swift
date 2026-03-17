@@ -9,9 +9,12 @@ import SwiftUI
 
 @main
 struct MyFinanceApp: App {
+    @StateObject private var authStore = AuthStore()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            AppRootView()
+                .environmentObject(authStore)
         }
     }
 }
