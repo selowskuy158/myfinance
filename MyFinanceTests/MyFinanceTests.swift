@@ -135,15 +135,15 @@ struct MyFinanceTests {
     }
 
     @MainActor @Test func authStoreSignsUpAndRestoresSession() async throws {
-        let tempDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
-
-        let databaseURL = tempDirectory.appendingPathComponent("accounts.json")
         let sessionKey = "MyFinanceTests.auth.\(UUID().uuidString)"
 
-        let store = AuthStore(databaseURL: databaseURL, sessionKey: sessionKey)
-        try store.signUp(
+        let service = MockAuthService()
+        let store = AuthStore(
+            apiBaseURLString: "https://example.com",
+            sessionKey: sessionKey,
+            authService: service
+        )
+        await store.signUp(
             name: "Chris",
             email: "chris@example.com",
             password: "password123",
@@ -155,10 +155,43 @@ struct MyFinanceTests {
         store.signOut()
         #expect(store.session == nil)
 
-        let restored = AuthStore(databaseURL: databaseURL, sessionKey: sessionKey)
-        try restored.signIn(email: "chris@example.com", password: "password123")
+        let restored = AuthStore(
+            apiBaseURLString: "https://example.com",
+            sessionKey: sessionKey,
+            authService: service
+        )
+        await restored.signIn(email: "chris@example.com", password: "password123")
 
         #expect(restored.session?.name == "Chris")
         #expect(restored.isAuthenticated)
+    }
+}
+
+private final class MockAuthService: AuthServicing {
+    private var accounts: [String: AuthSession] = [:]
+    private var currentSession: AuthSession?
+
+    func restoreSession(baseURLString: String) async throws -> AuthSession? {
+        currentSession
+    }
+
+    func signIn(baseURLString: String, email: String, password: String) async throws -> AuthSession {
+        if let stored = accounts[email] {
+            currentSession = stored
+            return stored
+        }
+
+        throw AuthError.invalidCredentials
+    }
+
+    func signUp(baseURLString: String, name: String, email: String, password: String) async throws -> AuthSession {
+        let session = AuthSession(accountID: "test-user", name: name, email: email)
+        accounts[email] = session
+        currentSession = session
+        return session
+    }
+
+    func signOut(baseURLString: String) async {
+        currentSession = nil
     }
 }

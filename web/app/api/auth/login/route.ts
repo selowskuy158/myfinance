@@ -6,6 +6,14 @@ import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
+function serializeAuthUser(user: { id: string; name: string | null; email: string }) {
+    return {
+        id: user.id,
+        name: user.name ?? user.email.split("@")[0],
+        email: user.email
+    };
+}
+
 const schema = z.object({
     mode: z.enum(["login", "signup"]),
     email: z.string().trim().toLowerCase().email(),
@@ -51,7 +59,7 @@ export async function POST(request: Request) {
             });
 
             await setAuthSession(user.id);
-            return NextResponse.json({ ok: true });
+            return NextResponse.json({ ok: true, user: serializeAuthUser(user) });
         }
 
         const user = await prisma.user.findUnique({
@@ -69,7 +77,7 @@ export async function POST(request: Request) {
         }
 
         await setAuthSession(user.id);
-        return NextResponse.json({ ok: true });
+        return NextResponse.json({ ok: true, user: serializeAuthUser(user) });
     } catch (error) {
         const message =
             error instanceof Error && error.message.includes("APP_SECRET")

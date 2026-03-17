@@ -37,15 +37,10 @@ enum CoachStreamEvent {
 }
 
 struct CoachAPIConfiguration {
-    static var defaultBaseURL: String {
-#if targetEnvironment(simulator)
-        return "http://127.0.0.1:3000"
-#else
-        return ""
-#endif
-    }
-
-    static let placeholder = "http://127.0.0.1:3000"
+    nonisolated static let productionBaseURL = "https://myfinance-delta.vercel.app"
+    nonisolated static let localDevelopmentBaseURL = "http://127.0.0.1:3000"
+    nonisolated static let defaultBaseURL = productionBaseURL
+    nonisolated static let placeholder = productionBaseURL
 }
 
 final class CoachAPIClient {

@@ -48,6 +48,16 @@ model User {
   householdSize   Int            @default(1)
   debtBalance     Decimal        @default(0) @db.Decimal(12, 2)
   debtMonthlyCost Decimal        @default(0) @db.Decimal(12, 2)
+  wages           Decimal        @default(0) @db.Decimal(12, 2)
+  sideIncome      Decimal        @default(0) @db.Decimal(12, 2)
+  mortgage        Decimal        @default(0) @db.Decimal(12, 2)
+  carLease        Decimal        @default(0) @db.Decimal(12, 2)
+  groceries       Decimal        @default(0) @db.Decimal(12, 2)
+  utilities       Decimal        @default(0) @db.Decimal(12, 2)
+  lifestyleBudget Decimal        @default(0) @db.Decimal(12, 2)
+  mortgageDueDate DateTime?
+  carLeaseDueDate DateTime?
+  referenceMonth  DateTime?
   riskTolerance   RiskTolerance  @default(MODERATE)
   lifestyle       LifestylePreference @default(BALANCED)
   transactions    Transaction[]

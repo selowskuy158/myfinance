@@ -154,6 +154,7 @@ enum CoachRole: String, Codable, Identifiable {
 
 struct LoggedTransaction: Identifiable, Codable, Equatable {
     var id: UUID
+    var remoteID: String?
     var title: String
     var amount: Double
     var date: Date
@@ -163,6 +164,7 @@ struct LoggedTransaction: Identifiable, Codable, Equatable {
 
     init(
         id: UUID = UUID(),
+        remoteID: String? = nil,
         title: String,
         amount: Double,
         date: Date,
@@ -171,6 +173,7 @@ struct LoggedTransaction: Identifiable, Codable, Equatable {
         note: String = ""
     ) {
         self.id = id
+        self.remoteID = remoteID
         self.title = title
         self.amount = amount
         self.date = date
@@ -408,11 +411,90 @@ extension Date {
     static func financeDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
         Calendar.current.date(from: DateComponents(year: year, month: month, day: day)) ?? .now
     }
+
+    var calendarDateString: String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: self)
+    }
+
+    var monthString: String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM"
+        return formatter.string(from: self)
+    }
 }
 
 extension Calendar {
     func monthAnchor(for date: Date) -> Date {
         self.date(from: dateComponents([.year, .month], from: date)) ?? date
+    }
+}
+
+extension TransactionCategory {
+    static func fromRemote(_ value: String, kind: TransactionKind) -> TransactionCategory {
+        let normalized = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: " ")
+
+        switch normalized {
+        case "salary":
+            return .salary
+        case "side income", "sideincome", "income":
+            return kind == .income ? .sideIncome : .lifestyle
+        case "mortgage", "housing":
+            return .mortgage
+        case "car lease", "vehicle", "car":
+            return .carLease
+        case "groceries":
+            return .groceries
+        case "utilities":
+            return .utilities
+        case "lifestyle":
+            return .lifestyle
+        case "dining", "food", "restaurant":
+            return .dining
+        case "subscriptions":
+            return .subscriptions
+        case "travel":
+            return .travel
+        case "savings":
+            return .savings
+        default:
+            return kind == .income ? .sideIncome : .lifestyle
+        }
+    }
+
+    var remoteValue: String {
+        switch self {
+        case .salary:
+            return "Salary"
+        case .sideIncome:
+            return "Side Income"
+        case .mortgage:
+            return "Housing"
+        case .carLease:
+            return "Car Lease"
+        case .groceries:
+            return "Groceries"
+        case .utilities:
+            return "Utilities"
+        case .lifestyle:
+            return "Lifestyle"
+        case .dining:
+            return "Dining"
+        case .subscriptions:
+            return "Subscriptions"
+        case .travel:
+            return "Travel"
+        case .savings:
+            return "Savings"
+        }
     }
 }
 

@@ -53,10 +53,11 @@ struct TransactionArchiveDatabase {
 
 @MainActor
 final class FinanceStore: ObservableObject {
-    private static let defaultStorageKey = "MyFinance.workspace.v2"
-
     @Published var input: FinanceInput {
-        didSet { persist() }
+        didSet {
+            persist()
+            scheduleProfileSyncIfNeeded()
+        }
     }
     @Published var transactions: [LoggedTransaction] {
         didSet { persist() }
@@ -71,21 +72,34 @@ final class FinanceStore: ObservableObject {
     @Published var coachStatusMessage: String?
     @Published var coachErrorMessage: String?
     @Published var usingRemoteCoach = false
+    @Published var isSyncingRemoteData = false
+    @Published var syncErrorMessage: String?
 
     private let storageKey: String
     private let persistChanges: Bool
     private let transactionDatabase: TransactionArchiveDatabase
     private let coachAPIClient = CoachAPIClient()
+    private let financeAPIClient: FinanceServicing
+    private let remoteBaseURLString: String
+    private let remoteAccountID: String?
+    private var isApplyingRemoteSnapshot = false
+    private var profileSyncTask: Task<Void, Never>?
 
     init(
         workspace: FinanceWorkspace? = nil,
         storageKey: String = "MyFinance.workspace.v2",
         persistChanges: Bool = true,
-        transactionDatabase: TransactionArchiveDatabase? = nil
+        transactionDatabase: TransactionArchiveDatabase? = nil,
+        remoteBaseURLString: String = CoachAPIConfiguration.defaultBaseURL,
+        remoteAccountID: String? = nil,
+        financeAPIClient: FinanceServicing = FinanceAPIClient()
     ) {
         self.storageKey = storageKey
         self.persistChanges = persistChanges
         self.transactionDatabase = transactionDatabase ?? TransactionArchiveDatabase()
+        self.remoteBaseURLString = remoteBaseURLString
+        self.remoteAccountID = remoteAccountID
+        self.financeAPIClient = financeAPIClient
 
         let resolvedWorkspace: FinanceWorkspace
         let resolvedTransactions: [LoggedTransaction]
@@ -135,6 +149,10 @@ final class FinanceStore: ObservableObject {
         coachStatusMessage = coachAPIBaseURL.isEmpty
             ? "Add your web app URL if you want live coach responses."
             : "Ready to use the live coach at \(coachAPIBaseURL)."
+
+        if remoteAccountID != nil, !AppLaunchConfiguration.isRunningUIScenario {
+            Task { await refreshRemoteState() }
+        }
     }
 
     var dashboard: FinanceDashboard {
@@ -250,10 +268,17 @@ final class FinanceStore: ObservableObject {
 
         transactions.insert(transaction, at: 0)
         transactions.sort { $0.date > $1.date }
+
+        syncCreate(transaction)
     }
 
     func deleteTransactions(ids: Set<UUID>) {
+        let removed = transactions.filter { ids.contains($0.id) }
         transactions.removeAll { ids.contains($0.id) }
+
+        for transaction in removed {
+            syncDelete(transaction)
+        }
     }
 
     func updateTransaction(
@@ -268,6 +293,7 @@ final class FinanceStore: ObservableObject {
         guard let index = transactions.firstIndex(where: { $0.id == id }) else { return }
         transactions[index] = LoggedTransaction(
             id: id,
+            remoteID: transactions[index].remoteID,
             title: title,
             amount: amount,
             date: date,
@@ -276,6 +302,10 @@ final class FinanceStore: ObservableObject {
             note: note
         )
         transactions.sort { $0.date > $1.date }
+
+        if let transaction = transactions.first(where: { $0.id == id }) {
+            syncUpdate(transaction)
+        }
     }
 
     func updateCoachAPIBaseURL(_ value: String) {
@@ -284,6 +314,32 @@ final class FinanceStore: ObservableObject {
             ? "Add your web app URL if you want live coach responses."
             : "Ready to use the live coach at \(coachAPIBaseURL)."
         coachErrorMessage = nil
+    }
+
+    func refreshRemoteState() async {
+        guard remoteAccountID != nil else { return }
+
+        isSyncingRemoteData = true
+        defer { isSyncingRemoteData = false }
+
+        do {
+            async let profile = financeAPIClient.fetchProfile(baseURLString: remoteBaseURLString)
+            async let remoteTransactions = financeAPIClient.fetchTransactions(baseURLString: remoteBaseURLString)
+            async let remoteCoachMessages = financeAPIClient.fetchCoachHistory(baseURLString: remoteBaseURLString)
+
+            let resolvedProfile = try await profile
+            let resolvedTransactions = try await remoteTransactions
+            let resolvedCoachMessages = try await remoteCoachMessages
+
+            applyRemoteSnapshot(
+                input: resolvedProfile.input,
+                transactions: resolvedTransactions,
+                coachMessages: resolvedCoachMessages
+            )
+            syncErrorMessage = nil
+        } catch {
+            syncErrorMessage = error.localizedDescription
+        }
     }
 
     func askCoach(prompt: String) async {
@@ -364,6 +420,93 @@ final class FinanceStore: ObservableObject {
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(workspace) else { return }
         UserDefaults.standard.set(data, forKey: storageKey)
+    }
+
+    private func applyRemoteSnapshot(input: FinanceInput, transactions: [LoggedTransaction], coachMessages: [CoachMessage]) {
+        isApplyingRemoteSnapshot = true
+        self.input = input
+        self.transactions = transactions.sorted { $0.date > $1.date }
+        if !coachMessages.isEmpty {
+            self.coachMessages = coachMessages.sorted { $0.createdAt < $1.createdAt }
+        }
+        isApplyingRemoteSnapshot = false
+    }
+
+    private func scheduleProfileSyncIfNeeded() {
+        guard remoteAccountID != nil, !isApplyingRemoteSnapshot else { return }
+
+        let snapshot = input
+        profileSyncTask?.cancel()
+        profileSyncTask = Task { [remoteBaseURLString, financeAPIClient] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+
+            do {
+                try await financeAPIClient.updateProfile(baseURLString: remoteBaseURLString, input: snapshot)
+                await MainActor.run {
+                    self.syncErrorMessage = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.syncErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func syncCreate(_ transaction: LoggedTransaction) {
+        guard remoteAccountID != nil else { return }
+
+        Task { [remoteBaseURLString, financeAPIClient] in
+            do {
+                let created = try await financeAPIClient.createTransaction(baseURLString: remoteBaseURLString, transaction: transaction)
+                await MainActor.run {
+                    guard let index = self.transactions.firstIndex(where: { $0.id == transaction.id }) else { return }
+                    self.transactions[index].remoteID = created.remoteID
+                    self.syncErrorMessage = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.syncErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func syncUpdate(_ transaction: LoggedTransaction) {
+        guard remoteAccountID != nil else { return }
+
+        Task { [remoteBaseURLString, financeAPIClient] in
+            do {
+                let updated = try await financeAPIClient.updateTransaction(baseURLString: remoteBaseURLString, transaction: transaction)
+                await MainActor.run {
+                    guard let index = self.transactions.firstIndex(where: { $0.id == transaction.id }) else { return }
+                    self.transactions[index].remoteID = updated.remoteID
+                    self.syncErrorMessage = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.syncErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func syncDelete(_ transaction: LoggedTransaction) {
+        guard remoteAccountID != nil, let remoteID = transaction.remoteID else { return }
+
+        Task { [remoteBaseURLString, financeAPIClient] in
+            do {
+                try await financeAPIClient.deleteTransaction(baseURLString: remoteBaseURLString, remoteID: remoteID)
+                await MainActor.run {
+                    self.syncErrorMessage = nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.syncErrorMessage = error.localizedDescription
+                }
+            }
+        }
     }
 
     private func appendToAssistantMessage(id: UUID, text: String) {

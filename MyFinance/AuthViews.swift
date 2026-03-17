@@ -13,8 +13,10 @@ struct AppRootView: View {
 
     var body: some View {
         Group {
-            if let session = authStore.session {
-                AuthenticatedFinanceRoot(session: session)
+            if !authStore.hasResolvedInitialSession && !AppLaunchConfiguration.isRunningUIScenario {
+                AuthLoadingView()
+            } else if let session = authStore.session {
+                AuthenticatedFinanceRoot(session: session, apiBaseURLString: authStore.apiBaseURLString)
             } else {
                 AuthGateView()
             }
@@ -26,22 +28,19 @@ struct AppRootView: View {
 
 private struct AuthenticatedFinanceRoot: View {
     let session: AuthSession
+    let apiBaseURLString: String
     @EnvironmentObject private var authStore: AuthStore
     @StateObject private var store: FinanceStore
 
-    init(session: AuthSession) {
+    init(session: AuthSession, apiBaseURLString: String) {
         self.session = session
+        self.apiBaseURLString = apiBaseURLString
         _store = StateObject(
             wrappedValue: FinanceStore(
-                storageKey: "MyFinance.workspace.\(session.accountID.uuidString)",
-                transactionDatabase: TransactionArchiveDatabase(
-                    fileURL: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-                        .appendingPathComponent("MyFinance", isDirectory: true)
-                        .appendingPathComponent("accounts", isDirectory: true)
-                        .appendingPathComponent(session.accountID.uuidString, isDirectory: true)
-                        .appendingPathComponent("transaction-archive.json")
-                    ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("transaction-archive.json")
-                )
+                storageKey: "MyFinance.workspace.\(session.accountID)",
+                transactionDatabase: TransactionArchiveDatabase(fileURL: AuthenticatedFinanceRoot.archiveURL(for: session)),
+                remoteBaseURLString: apiBaseURLString,
+                remoteAccountID: session.accountID
             )
         )
     }
@@ -50,6 +49,15 @@ private struct AuthenticatedFinanceRoot: View {
         ContentView()
             .environmentObject(store)
             .environmentObject(authStore)
+    }
+
+    private static func archiveURL(for session: AuthSession) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("MyFinance", isDirectory: true)
+            .appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(session.accountID, isDirectory: true)
+            .appendingPathComponent("transaction-archive.json")
+            ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("transaction-archive.json")
     }
 }
 
@@ -141,8 +149,8 @@ struct AuthGateView: View {
                     detail: "Bills, buffer, and flexible spending in one view."
                 )
                 AuthTrustPoint(
-                    title: "Saved locally",
-                    detail: "Your workspace stays on this device by default."
+                    title: "One account",
+                    detail: "Use the same MyFinance login across web and app."
                 )
             }
         }
@@ -250,7 +258,7 @@ struct AuthGateView: View {
                     Text(
                         mode == .signIn
                             ? "Open your saved workspace."
-                            : "Create a private workspace."
+                            : "Create your live MyFinance account."
                     )
                     .font(.subheadline)
                     .foregroundStyle(FinanceTheme.secondaryInk)
@@ -300,9 +308,12 @@ struct AuthGateView: View {
                 }
 
                 Button(mode == .signIn ? "Open my workspace" : "Create private workspace") {
-                    submit()
+                    Task {
+                        await submit()
+                    }
                 }
                 .buttonStyle(FinancePrimaryButtonStyle())
+                .disabled(authStore.isSubmitting)
 
                 HStack {
                     Button("Back") {
@@ -315,7 +326,7 @@ struct AuthGateView: View {
 
                     Spacer()
 
-                    Text("Saved on this device")
+                    Text("Secured with your MyFinance account")
                         .font(.caption)
                         .foregroundStyle(FinanceTheme.mutedInk)
                 }
@@ -370,21 +381,19 @@ struct AuthGateView: View {
         }
     }
 
-    private func submit() {
+    private func submit() async {
         authStore.errorMessage = nil
 
-        do {
-            switch mode {
-            case .signIn:
-                try authStore.signIn(email: email, password: password)
-            case .signUp:
-                try authStore.signUp(name: name, email: email, password: password, confirmPassword: confirmPassword)
-            }
+        switch mode {
+        case .signIn:
+            await authStore.signIn(email: email, password: password)
+        case .signUp:
+            await authStore.signUp(name: name, email: email, password: password, confirmPassword: confirmPassword)
+        }
 
+        if authStore.isAuthenticated {
             password = ""
             confirmPassword = ""
-        } catch {
-            authStore.errorMessage = error.localizedDescription
         }
     }
 }
@@ -488,5 +497,34 @@ struct AccountMenuButton: View {
         let parts = name.split(separator: " ")
         let initials = parts.prefix(2).compactMap { $0.first }.map(String.init).joined()
         return initials.isEmpty ? "MF" : initials.uppercased()
+    }
+}
+
+private struct AuthLoadingView: View {
+    var body: some View {
+        ZStack {
+            FinanceBackground()
+
+            VStack(spacing: 18) {
+                ProgressView()
+                    .tint(FinanceTheme.accentLavender)
+                    .scaleEffect(1.1)
+
+                Text("Connecting to MyFinance")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(FinanceTheme.ink)
+
+                Text("Restoring your secure workspace session.")
+                    .font(.subheadline)
+                    .foregroundStyle(FinanceTheme.secondaryInk)
+            }
+            .padding(28)
+            .background(FinanceTheme.surfaceHigh.opacity(0.9), in: RoundedRectangle(cornerRadius: FinanceRadius.panel, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: FinanceRadius.panel, style: .continuous)
+                    .stroke(FinanceTheme.border, lineWidth: 1)
+            )
+            .padding(FinanceSpacing.screenPadding)
+        }
     }
 }
